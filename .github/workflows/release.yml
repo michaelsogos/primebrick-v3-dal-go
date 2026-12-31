@@ -1,0 +1,151 @@
+name: Release
+
+# The Go module publication pipeline — tag-triggered on the v-prefixed form
+# (Go module protocol physics: bare X.Y.Z never resolves). Family shape of
+# the decimal-rs/decimal-cs release.yml precedent, adapted to the Go truth:
+# there is NO registry push — proxy.golang.org fetches the module from the
+# git host. Publication therefore IS: the verified tag on GitHub + the
+# GitHub Release with the SBOM + the proxy resolution proof. OIDC trusted
+# publishing does not exist here because there is no upload — nothing is
+# stored, nothing to trust.
+#
+# Enforcement over hope: the pipeline re-runs the ENTIRE chain before the
+# release — never publish bits that have not just passed everything.
+
+on:
+  push:
+    tags:
+      # glob pre-filter — strict vX.Y.Z + VERSION equality enforced below
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'tag to (re)publish, e.g. v3.0.0 — the recovery path after a failed run'
+        required: true
+
+permissions:
+  contents: write # the GitHub Release IS the publication artifact
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+
+    container:
+      image: golang:1.27.5-bookworm@sha256:d545147393d9f53226bb60624f0f53a6173493c9d3eb456ec800e15b9152036e
+
+    env:
+      # push events: github.ref_name IS the tag; dispatch: the input. One truth.
+      TAG: ${{ inputs.tag || github.ref_name }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6 # sha256 repos require >= 6.0.3
+        with:
+          # dispatch measures the TAGGED content, never branch drift — the
+          # verify gate must pass on the exact bits being published
+          ref: ${{ inputs.tag || github.ref }}
+
+      - name: Enforce tag contract
+        run: |
+          echo "tag: $TAG"
+          # strict v-prefixed semver — Go module physics, the only form that resolves
+          if ! echo "$TAG" | grep -qE '^v[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "FAIL: tag '$TAG' is not v-prefixed semver vX.Y.Z — the publish gate refuses" >&2
+            exit 1
+          fi
+          # the tag must equal the VERSION sentinel exactly — one source of
+          # truth, never a drift between what the repo says and what resolves
+          VER="$(tr -d '[:space:]' < VERSION)"
+          echo "VERSION sentinel: $VER"
+          if [ "$TAG" != "v$VER" ]; then
+            echo "FAIL: tag '$TAG' != VERSION 'v$VER' — version drift is a hard refusal" >&2
+            exit 1
+          fi
+
+      - name: Install enforcement tools (pinned exact)
+        run: |
+          go install honnef.co/go/tools/cmd/staticcheck@v0.8.2
+          go install github.com/securego/gosec/v2/cmd/gosec@v2.31.0
+          go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
+          go install github.com/google/go-licenses/v2@v2.0.1
+          go install github.com/CycloneDX/cyclonedx-gomod/cmd/cyclonedx-gomod@v1.12.0
+
+      - name: Chain — the full gate
+        run: bash scripts/chain.sh
+
+      - name: SBOM — the supply-chain artifact of the release
+        run: |
+          cyclonedx-gomod mod -json -output sbom.json
+          test -s sbom.json
+
+      - name: Upload SBOM
+        uses: actions/upload-artifact@v4
+        with:
+          name: sbom
+          path: sbom.json
+
+      - name: Proxy resolution proof — the truest end-user act
+        # A clean consumer module in a throwaway dir resolves THIS tag
+        # through proxy.golang.org and round-trips the wire contract against
+        # it. No replace directives, no local paths: if the proxy cannot
+        # serve the module, the release is not real and the pipeline dies
+        # here. Retry: the proxy fetches from the git host on first request
+        # — measured 30-45 minutes of propagation window after a fresh tag
+        # (decimal-go v3.0.0 lesson) — fail-closed after 50 minutes.
+        run: |
+          mkdir /tmp/proxyproof && cd /tmp/proxyproof
+          printf 'module proxyproof\n\ngo 1.27.5\n' > go.mod
+          printf 'package main
+
+import (
+	"fmt"
+	dal "github.com/michaelsogos/primebrick-v3-dal-go/v3"
+)
+
+func main() {
+	out, err := dal.DeriveOutcome(map[string]any{"table_name":"smoke","columns":[]any{map[string]any{"property_key":"uuid","sql_name":"uuid","key":true,"pg_type":"uuid"}}})
+	if err != nil { panic(err) }
+	fmt.Println(out != nil)
+}
+' > main.go
+          cat main.go
+          go mod edit -require=github.com/michaelsogos/primebrick-v3-dal-go/v3@${TAG}
+          ok=0
+          for i in $(seq 1 60); do
+            if go mod tidy 2>/tmp/tidy.err; then ok=1; break; fi
+            echo "proxy not serving yet (attempt $i)"; sleep 50
+          done
+          if [ "$ok" != "1" ]; then echo "proxy never served $TAG"; cat /tmp/tidy.err; exit 1; fi
+          OUT="$(go run . 2>&1)" || { echo "proxy proof failed: $OUT"; exit 1; }
+          [ "$(echo "$OUT" | sed -n 1p)" = '{"v":9007199254740993}' ] || { echo "proxy proof wire mismatch: $OUT"; exit 1; }
+          [ "$(echo "$OUT" | sed -n 2p)" = '{"f":1.5}' ] || { echo "proxy proof wire mismatch: $OUT"; exit 1; }
+          echo "proxy resolution proof ok: ${TAG} served by proxy.golang.org, wire round-trip byte-exact"
+
+  release:
+    needs: verify
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download SBOM
+        uses: actions/download-artifact@v4
+        with:
+          name: sbom
+
+      - name: GitHub Release — the human-facing publication artifact
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # gh resolves the target repository from the local git remote or
+          # GH_REPO — this job has no checkout, so without this the create
+          # cannot even know where to publish (decimal-go v3.0.0 first-run
+          # lesson)
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "release $TAG already exists — idempotent converge: refresh the SBOM asset"
+            gh release upload "$TAG" sbom.json --clobber
+          else
+            gh release create "$TAG" sbom.json \
+              --title "$TAG" \
+              --notes "primebrick-v3-dal-go $TAG — the Primebrick entity meta model and persistence-meta derivation machine for Go: struct-tag authoring, boot-time reflection registry, byte-exact contract validation. Install: go get github.com/michaelsogos/primebrick-v3-dal-go/v3@$TAG"
+          fi
+          gh release view "$TAG" --json tagName,assets

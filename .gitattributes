@@ -1,0 +1,3 @@
+# Byte fidelity is the contract of this repo: wire-format values capture exact
+# bytes. LF everywhere, enforced at construction — never by convention.
+* text=auto eol=lf
