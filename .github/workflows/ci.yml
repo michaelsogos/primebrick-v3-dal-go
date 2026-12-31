@@ -16,10 +16,35 @@ jobs:
       image: golang:1.27.5-bookworm@sha256:d545147393d9f53226bb60624f0f53a6173493c9d3eb456ec800e15b9152036e
 
     steps:
-      - name: Checkout
+      # The lane-proximity blindspot, RS-W66 documented: the module graph
+      # carries replace directives at the SIBLING constellation — measurement
+      # against lane state is the dev doctrine, but in CI the siblings do not
+      # exist unless checked out. core-go is not yet released (no tag, the
+      # proxy never served it), so the constellation is the ONLY resolution
+      # source. The shape: every repo in its own child directory of the
+      # workspace — the ../sibling references then resolve for real. When the
+      # train releases core-go this geometry can die with the replaces.
+      - name: Checkout dal-go (this repo)
         uses: actions/checkout@v6
+        with:
+          path: primebrick-v3-dal-go
+
+      - name: Checkout core-go sibling (unreleased dependency)
+        uses: actions/checkout@v6
+        with:
+          repository: michaelsogos/primebrick-v3-core-go
+          ref: develop
+          path: primebrick-v3-core-go
+
+      - name: Checkout decimal-go sibling (replace-resolved leaf)
+        uses: actions/checkout@v6
+        with:
+          repository: michaelsogos/primebrick-decimal-go
+          ref: develop
+          path: primebrick-decimal-go
 
       - name: Install enforcement tools (pinned exact)
+        working-directory: primebrick-v3-dal-go
         run: |
           go install honnef.co/go/tools/cmd/staticcheck@v0.8.2
           go install github.com/securego/gosec/v2/cmd/gosec@v2.31.0
@@ -28,4 +53,5 @@ jobs:
           go install github.com/CycloneDX/cyclonedx-gomod/cmd/cyclonedx-gomod@v1.12.0
 
       - name: Chain — fmt/vet/staticcheck/build/test-race/gosec/govulncheck/licenses/sbom/arch-lint
+        working-directory: primebrick-v3-dal-go
         run: bash scripts/chain.sh
