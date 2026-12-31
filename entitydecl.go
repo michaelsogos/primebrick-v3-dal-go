@@ -27,14 +27,66 @@ const (
 // the fields the generators read are modeled here — the authoring/derivation
 // planes carry the full vocabulary elsewhere.
 type Column struct {
-	Name      string
-	PgType    string // resolved base type (varchar/int4/timestamptz…)
-	Key       bool
-	Unique    bool
-	Nullable  bool
-	Audit     string // discriminated audit type ("" = not an audit column)
-	Deletable string // discriminated deletable type ("" = not a deletable column)
-	Length    *int   // varchar/char length when pinned
+	Name         string
+	PgType       string // resolved base type (varchar/int4/timestamptz…)
+	Key          bool
+	Unique       bool
+	Nullable     bool
+	Audit        string // discriminated audit type ("" = not an audit column)
+	Deletable    string // discriminated deletable type ("" = not a deletable column)
+	Length       *int   // varchar/char length when pinned
+	DefaultSql   string // physical DEFAULT expression ("" = none); HasDefaultSql discriminates the explicit null
+	HasDefaultSql bool
+	Identity     bool   // usePostgresIdentity — server-managed key generation
+	RefEntity    string // @Ref target entity ("" = not a ref)
+	Sequence     *SequenceDecl // @SequenceField binding (nil = none)
+	IanaOf       string // @IanaOf partner datetime column ("" = none)
+	WriteOnce    bool   // @WriteOnce — insert-writable, never update-writable
+	WriteMode    string // "once" | "only" ("" = none)
+	FieldSecured bool   // @FieldSecured — FLE sensitive data
+	SecuredHot   bool   // @FieldSecured({hot:true}) — RAM query index
+	PersonalData bool   // @FieldSecured({personal_data:true}) — erasure marker
+}
+
+// SequenceDecl is the @SequenceField binding declaration — allocation is
+// the engine's frontier, the merge only derives the wire contract.
+type SequenceDecl struct {
+	Pattern string
+	Step    int64
+	Start   int64
+	Tz      string
+}
+
+// IsAudited mirrors the reference discriminated-type check — an audit or
+// deletable column participates in the audit family.
+func (c Column) IsAudited() bool { return c.Audit != "" || c.Deletable != "" }
+
+// IsAuditActor — created_by/updated_by/deleted_by carry the actor lazy-ref
+// contract; these alone serve options_source audit.actors.
+func (c Column) IsAuditActor() bool {
+	return c.Audit == AuditCreatedBy || c.Audit == AuditUpdatedBy || c.Deletable == DeletableDeletedBy
+}
+
+// EffectiveDefaultSql — the semantic-default block: explicit defaultSql
+// wins; otherwise created/updated _at → clock_timestamp(), _by → 'system',
+// version → 1, uuid key/unique → uuidv7().
+func (c Column) EffectiveDefaultSql() (string, bool) {
+	if c.HasDefaultSql {
+		return c.DefaultSql, true
+	}
+	if c.Audit == AuditCreatedAt || c.Audit == AuditUpdatedAt {
+		return "clock_timestamp()", true
+	}
+	if c.Audit == AuditCreatedBy || c.Audit == AuditUpdatedBy {
+		return "'system'", true
+	}
+	if c.Audit == AuditVersion {
+		return "1", true
+	}
+	if c.InferredPgType() == "uuid" && (c.Key || c.Unique) {
+		return "uuidv7()", true
+	}
+	return "", false
 }
 
 // InferredPgType renders the resolved storage type exactly as the TS
