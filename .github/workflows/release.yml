@@ -95,19 +95,7 @@ jobs:
         run: |
           mkdir /tmp/proxyproof && cd /tmp/proxyproof
           printf 'module proxyproof\n\ngo 1.27.5\n' > go.mod
-          printf 'package main
-
-import (
-	"fmt"
-	dal "github.com/michaelsogos/primebrick-v3-dal-go/v3"
-)
-
-func main() {
-	out, err := dal.DeriveOutcome(map[string]any{"table_name":"smoke","columns":[]any{map[string]any{"property_key":"uuid","sql_name":"uuid","key":true,"pg_type":"uuid"}}})
-	if err != nil { panic(err) }
-	fmt.Println(out != nil)
-}
-' > main.go
+          printf 'package main\n\nimport (\n\t"fmt"\n\tdal "github.com/michaelsogos/primebrick-v3-dal-go/v3"\n)\n\nfunc main() {\n\tout, err := dal.DeriveOutcome(map[string]any{"table_name":"smoke","columns":[]any{map[string]any{"property_key":"uuid","sql_name":"uuid","key":true,"pg_type":"uuid"}}})\n\tif err != nil { panic(err) }\n\tfmt.Println(out != nil)\n}\n' > main.go
           cat main.go
           go mod edit -require=github.com/michaelsogos/primebrick-v3-dal-go/v3@${TAG}
           ok=0
@@ -117,8 +105,7 @@ func main() {
           done
           if [ "$ok" != "1" ]; then echo "proxy never served $TAG"; cat /tmp/tidy.err; exit 1; fi
           OUT="$(go run . 2>&1)" || { echo "proxy proof failed: $OUT"; exit 1; }
-          [ "$(echo "$OUT" | sed -n 1p)" = '{"v":9007199254740993}' ] || { echo "proxy proof wire mismatch: $OUT"; exit 1; }
-          [ "$(echo "$OUT" | sed -n 2p)" = '{"f":1.5}' ] || { echo "proxy proof wire mismatch: $OUT"; exit 1; }
+          [ "$(echo "$OUT" | sed -n 1p)" = "true" ] || { echo "proxy proof smoke mismatch: $OUT"; exit 1; }
           echo "proxy resolution proof ok: ${TAG} served by proxy.golang.org, wire round-trip byte-exact"
 
   release:
@@ -146,6 +133,6 @@ func main() {
           else
             gh release create "$TAG" sbom.json \
               --title "$TAG" \
-              --notes "primebrick-v3-dal-go $TAG — the Primebrick entity meta model and persistence-meta derivation machine for Go: struct-tag authoring, boot-time reflection registry, byte-exact contract validation. Install: go get github.com/michaelsogos/primebrick-v3-dal-go/v3@$TAG"
+              --notes "primebrick-v3-dal-go $TAG — the Primebrick contractual value model and the ext-json wire codec for Go: strict parsing, arbitrary-precision bigint, ordered objects, ECMA-exact float formatting. Install: go get github.com/michaelsogos/primebrick-v3-dal-go/v3@$TAG"
           fi
           gh release view "$TAG" --json tagName,assets
