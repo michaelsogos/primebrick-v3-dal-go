@@ -37,6 +37,8 @@ esac
 IMAGE="${REPO_NAME}:dev"
 
 MSYS_NO_PATHCONV=1 docker run --rm \
+  --name "spec-go-chain-${REPO_NAME}-$$" \
+  --label com.docker.compose.project=prime-bricks-specs \
   -v "D:/git/primebrick:/ws" \
   -v primebrick-go-modcache:/go-modcache \
   -v primebrick-go-buildcache:/go-buildcache \
