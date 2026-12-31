@@ -863,8 +863,10 @@ func deriveTargetMeta(target *targetSpec, effectiveSchema string) map[string]any
 	out := map[string]any{
 		"tableSchema": schema,
 		"tableName":   target.tableName,
-		"partition":   partition,
 		"columns":     columns,
+	}
+	if partition != nil {
+		out["partition"] = partition
 	}
 	return out
 }
