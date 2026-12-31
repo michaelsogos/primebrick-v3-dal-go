@@ -1,0 +1,10 @@
+# build artifacts — never in the checkout. The NTFS wall doctrine: artifacts
+# live in linux-native volumes or inside the container; the checkout carries
+# sources only.
+/bin/
+/dist/
+*.exe
+*.test
+*.out
+coverage*
+sbom*.json

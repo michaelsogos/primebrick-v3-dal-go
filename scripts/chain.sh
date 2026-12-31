@@ -1,0 +1,74 @@
+#!/usr/bin/env bash
+# chain — the maintainer-facing enforced sequence
+# (arch-polyglot-go-microservices.md §6.1):
+#   fmt → vet → staticcheck → build → test -race → gosec → govulncheck
+#   → go-licenses → cyclonedx-gomod → arch-lint
+# First failure stops. Canonical execution is inside the pinned dev
+# container — see AGENTS.md, never on the host.
+set -euo pipefail
+
+REPO_NAME="$(basename "$PWD")"
+echo "== chain: ${REPO_NAME}"
+
+echo "-- step 1/10 gofmt"
+UNFORMATTED="$(gofmt -l .)"
+if [ -n "$UNFORMATTED" ]; then
+  echo "chain RED [gofmt]: files not canonically formatted:" >&2
+  echo "$UNFORMATTED" >&2
+  exit 1
+fi
+
+echo "-- step 2/10 go vet"
+go vet ./...
+
+echo "-- step 3/10 staticcheck"
+staticcheck ./...
+
+# compile gate — MUST precede gosec: gosec scans non-compilable trees without
+# failing on its own (measured in the go-lane TIC), so build carries the gate.
+echo "-- step 4/10 go build"
+go build ./...
+
+echo "-- step 5/10 go test -race"
+go test -race ./...
+
+echo "-- step 6/10 gosec"
+gosec -quiet ./...
+
+echo "-- step 7/10 govulncheck"
+govulncheck ./...
+
+echo "-- step 8/10 go-licenses (allow-list: permissive families)"
+go-licenses check ./... --allowed_licenses=MIT,Apache-2.0,BSD-2-Clause,BSD-3-Clause,ISC
+
+echo "-- step 9/10 cyclonedx-gomod (SBOM generability)"
+SBOM_DIR="${GOCACHE:-/tmp}/chain-artifacts"
+mkdir -p "$SBOM_DIR"
+cyclonedx-gomod mod -json -output "$SBOM_DIR/sbom.json" .
+grep -q '"bomFormat"' "$SBOM_DIR/sbom.json" || {
+  echo "chain RED [cyclonedx]: SBOM generated but not a CycloneDX document" >&2
+  exit 1
+}
+
+echo "-- step 10/10 arch-lint — the ratified dependency graph + wire path never encoding/json"
+# D-GO2 graph: the admitted requires are primebrick-core-go + primebrick-decimal-go (the exact
+# decimal arithmetic leaf — the ext-json value model the derivation machine emits). Every other
+# module in the graph is a violation, direct or transitive. `go list -m all`
+# includes the main module itself — the admitted graph is exactly three lines.
+MODULES="$(go list -m all)"
+OFFENDERS="$(printf '%s\n' "$MODULES" | grep -v '^github.com/michaelsogos/primebrick-v3-core-go/v3$' | grep -v '^github.com/michaelsogos/primebrick-decimal-go/v3 ' || true)"
+if [ -n "$OFFENDERS" ]; then
+  echo "arch-lint RED: foreign modules in the dependency graph — core-go admits" >&2
+  echo "core-go + decimal-go alone (ratified graph D-GO2). Offenders:" >&2
+  echo "$OFFENDERS" >&2
+  exit 1
+fi
+WIRE_OFFENDERS="$(grep -l '"encoding/json"' $(find . -name '*.go' -not -name '*_test.go' -not -path './.git/*' -type f) 2>/dev/null || true)"
+if [ -n "$WIRE_OFFENDERS" ]; then
+  echo "arch-lint RED: encoding/json on a non-test path — the wire is ext-json" >&2
+  echo "native, hand-written (D-GO6). Offenders:" >&2
+  echo "$WIRE_OFFENDERS" >&2
+  exit 1
+fi
+
+echo "== chain GREEN: ${REPO_NAME}"
