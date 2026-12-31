@@ -56,7 +56,7 @@ echo "-- step 10/10 arch-lint — the ratified dependency graph + wire path neve
 # module in the graph is a violation, direct or transitive. `go list -m all`
 # includes the main module itself — the admitted graph is exactly three lines.
 MODULES="$(go list -m all)"
-OFFENDERS="$(printf '%s\n' "$MODULES" | grep -v '^github.com/michaelsogos/primebrick-v3-core-go/v3$' | grep -v '^github.com/michaelsogos/primebrick-decimal-go/v3 ' || true)"
+OFFENDERS="$(printf '%s\n' "$MODULES" | grep -v '^github.com/michaelsogos/primebrick-v3-dal-go/v3$' | grep -v '^github.com/michaelsogos/primebrick-v3-core-go/v3 ' | grep -v '^github.com/michaelsogos/primebrick-decimal-go/v3 ' || true)"
 if [ -n "$OFFENDERS" ]; then
   echo "arch-lint RED: foreign modules in the dependency graph — core-go admits" >&2
   echo "core-go + decimal-go alone (ratified graph D-GO2). Offenders:" >&2
