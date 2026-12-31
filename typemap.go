@@ -489,7 +489,10 @@ func (d *jsonDecoder) str() (any, error) {
 				sb.WriteByte('\r')
 			case 'u':
 				if d.pos+4 < len(d.s) {
-					if n, err := strconv.ParseUint(d.s[d.pos+1:d.pos+5], 16, 32); err == nil {
+					// bitSize 16: four hex digits carry at most 0xFFFF — the
+					// parse itself bounds the value, the rune conversion can
+					// never overflow (G115 discharged by construction).
+					if n, err := strconv.ParseUint(d.s[d.pos+1:d.pos+5], 16, 16); err == nil {
 						sb.WriteRune(rune(n))
 						d.pos += 4
 					}
