@@ -43,6 +43,7 @@ type WriteColumnMeta struct {
 	DefaultSQL          string // empty — no default
 	AuditableType       string // "", CREATED_AT, CREATED_BY, UPDATED_AT, UPDATED_BY, VERSION
 	DeletableType       string // "", DELETED_AT, DELETED_BY
+	WriteMode           string // "", "once" (write-once freeze), "only" (write-never-read)
 }
 
 // WriteEntityMeta — the entity runtime projection the executor runs against.
@@ -461,16 +462,48 @@ func deltaToJSON(delta *WriteRow) string {
 			sb.WriteString(deltaScalarJSON(ov))
 			first = false
 		}
-		nv, _ := pair.Get("new")
-		if !first {
-			sb.WriteByte(',')
+		if nv, hasNew := pair.Get("new"); hasNew {
+			if !first {
+				sb.WriteByte(',')
+			}
+			sb.WriteString(`"new":`)
+			sb.WriteString(deltaScalarJSON(nv))
 		}
-		sb.WriteString(`"new":`)
-		sb.WriteString(deltaScalarJSON(nv))
 		sb.WriteByte('}')
 	}
 	sb.WriteByte('}')
 	return sb.String()
+}
+
+// applyWriteOnlyAuditDelta — the writeMode:"only" audit funnel (reference
+// semantics verbatim): the change is evidence — the key stays in the delta as
+// fact-of-change — but the VALUES never persist at-rest: entries the
+// row-derived delta carries are emptied to bare facts, and payload-touched
+// keys the RETURNING exclusion removed are re-added as bare facts. A bare
+// fact is the empty object {} after JSON serialization drops both undefineds.
+func applyWriteOnlyAuditDelta(meta *WriteEntityMeta, delta *WriteRow, touchedProps []string) {
+	for _, c := range meta.Columns {
+		if c.WriteMode != "only" {
+			continue
+		}
+		for _, key := range []string{c.PropertyKey, c.SQLName} {
+			if _, inDelta := delta.Get(key); inDelta {
+				delta.Set(key, NewWriteRow()) // emptied to the bare fact
+			}
+		}
+		touched := false
+		for _, tp := range touchedProps {
+			if tp == c.PropertyKey {
+				touched = true
+				break
+			}
+		}
+		if touched {
+			if _, inDelta := delta.Get(c.PropertyKey); !inDelta {
+				delta.Set(c.PropertyKey, NewWriteRow())
+			}
+		}
+	}
 }
 
 // ── audit writer ────────────────────────────────────────────────────────────
@@ -627,6 +660,11 @@ func buildReturningClause(meta *WriteEntityMeta) returningSpec {
 	keyToSQL := map[string]string{}
 	hasSurrogateID := meta.colBySQL("id") != nil
 	for _, c := range meta.Columns {
+		// writeMode:"only" — the write echo is a wire-shaped response, never
+		// a read channel: the column is written but never returned.
+		if c.WriteMode == "only" {
+			continue
+		}
 		projections = append(projections, fmt.Sprintf(`%s AS %s`, quoteIdent(c.SQLName), quoteIdent(c.PropertyKey)))
 		keyToSQL[c.PropertyKey] = c.SQLName
 		all = append(all, c.PropertyKey)
@@ -989,6 +1027,7 @@ SELECT ins.* FROM ins WHERE NOT EXISTS (SELECT 1 FROM raised)`,
 	// audit trail — INSERT action, version 1, delta from empty
 	if meta.IsAuditable() && actor != "" {
 		delta := calculateDelta(NewWriteRow(), insertedRecord)
+		applyWriteOnlyAuditDelta(meta, delta, payload.Keys())
 		entityID, _ := insertedRecord.Get("id")
 		entityUUID, _ := insertedRecord.Get("uuid")
 		uuidStr, _ := entityUUID.(string)
@@ -1167,12 +1206,50 @@ func (ex *WriteExecutor) updateLike(ctx context.Context, meta *WriteEntityMeta, 
 	}
 	matchWhere := identityWhereSQL(conds, condParamStart, "")
 
-	// pre-write row state for the audit delta
+	// write-once freeze — a touch is the payload key present with a defined
+	// value (explicit null IS defined — the null-out is a write attempt). The
+	// row load is unconditional when a write-once column is touched: the
+	// freeze must never piggyback the audit-conditional fetch.
+	writeOnceTouched := []*WriteColumnMeta{}
+	if spec.op == "update" {
+		for _, k := range userKeys {
+			col := meta.colByProp(k)
+			if col != nil && col.WriteMode == "once" {
+				writeOnceTouched = append(writeOnceTouched, col)
+			}
+		}
+	}
+
+	// pre-write row state for the audit delta — or the freeze enforcement
 	var oldRecord *WriteRow
-	if meta.IsAuditable() && actor != "" {
+	if (meta.IsAuditable() && actor != "") || len(writeOnceTouched) > 0 {
 		rec, err := ex.fetchOldRecord(ctx, meta, conds)
 		if err == nil {
 			oldRecord = rec
+		}
+	}
+
+	// absolute lifecycle: once a write-once column holds a value ANY write
+	// touching it is rejected — same-value rewrite and clearing included.
+	if len(writeOnceTouched) > 0 && oldRecord != nil {
+		frozen := []*WriteColumnMeta{}
+		for _, c := range writeOnceTouched {
+			cur, has := oldRecord.Get(c.SQLName)
+			if has && cur != nil && cur != "" {
+				frozen = append(frozen, c)
+			}
+		}
+		if len(frozen) > 0 {
+			names := make([]string, len(frozen))
+			for i, c := range frozen {
+				names[i] = meta.EntityClassName + "." + c.PropertyKey
+			}
+			colWord, holdWord := "column", "holds"
+			if len(frozen) > 1 {
+				colWord, holdWord = "columns", "hold"
+			}
+			return nil, validationError(fmt.Sprintf("update: write-once %s %s already %s a value — the write-once lifecycle is absolute (no correction path)",
+				colWord, strings.Join(names, ", "), holdWord))
 		}
 	}
 
@@ -1244,6 +1321,11 @@ SELECT * FROM w`,
 			merged.Set(k, v)
 		}
 		delta := calculateDeltaWithForcedFields(oldRecord, merged, spec.forcedFields)
+		if spec.op == "update" {
+			applyWriteOnlyAuditDelta(meta, delta, userKeys)
+		} else {
+			applyWriteOnlyAuditDelta(meta, delta, []string{})
+		}
 		entityID, _ := writtenRecord.Get("id")
 		if entityID == nil {
 			entityID, _ = oldRecord.Get("id")
