@@ -8,8 +8,8 @@ package dal
 // insertion order is contract-visible throughout the diff outcome.
 
 import (
-	"math/big"
 	"fmt"
+	"math/big"
 	"regexp"
 	"sort"
 	"strings"

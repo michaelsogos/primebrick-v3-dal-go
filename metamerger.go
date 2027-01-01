@@ -98,7 +98,6 @@ func defaultQueryFlag(flag, key, metaType, physPgType string) bool {
 }
 
 var integerLiteralRe = regexp.MustCompile(`^-?\d+$`)
-var numericLiteralRe = regexp.MustCompile(`^-?\d+(\.\d+)?$`)
 var boolLiteralRe = regexp.MustCompile(`(?i)^(true|false)$`)
 var nullLiteralRe = regexp.MustCompile(`(?i)^null$`)
 

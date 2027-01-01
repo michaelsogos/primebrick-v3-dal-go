@@ -82,6 +82,7 @@ func (l *ConfigLoader) Require(key string) (string, error) {
 		return "", err
 	}
 	if value == nil || *value == "" {
+		//lint:ignore ST1005 reference parity — TS config-loader.ts capitalizes this operator-facing message
 		return "", fmt.Errorf("Missing required config key: %s", key)
 	}
 	return *value, nil

@@ -27,25 +27,25 @@ const (
 // the fields the generators read are modeled here — the authoring/derivation
 // planes carry the full vocabulary elsewhere.
 type Column struct {
-	Name         string
-	PgType       string // resolved base type (varchar/int4/timestamptz…)
-	Key          bool
-	Unique       bool
-	Nullable     bool
-	Audit        string // discriminated audit type ("" = not an audit column)
-	Deletable    string // discriminated deletable type ("" = not a deletable column)
-	Length       *int   // varchar/char length when pinned
-	DefaultSql   string // physical DEFAULT expression ("" = none); HasDefaultSql discriminates the explicit null
+	Name          string
+	PgType        string // resolved base type (varchar/int4/timestamptz…)
+	Key           bool
+	Unique        bool
+	Nullable      bool
+	Audit         string // discriminated audit type ("" = not an audit column)
+	Deletable     string // discriminated deletable type ("" = not a deletable column)
+	Length        *int   // varchar/char length when pinned
+	DefaultSql    string // physical DEFAULT expression ("" = none); HasDefaultSql discriminates the explicit null
 	HasDefaultSql bool
-	Identity     bool   // usePostgresIdentity — server-managed key generation
-	RefEntity    string // @Ref target entity ("" = not a ref)
-	Sequence     *SequenceDecl // @SequenceField binding (nil = none)
-	IanaOf       string // @IanaOf partner datetime column ("" = none)
-	WriteOnce    bool   // @WriteOnce — insert-writable, never update-writable
-	WriteMode    string // "once" | "only" ("" = none)
-	FieldSecured bool   // @FieldSecured — FLE sensitive data
-	SecuredHot   bool   // @FieldSecured({hot:true}) — RAM query index
-	PersonalData bool   // @FieldSecured({personal_data:true}) — erasure marker
+	Identity      bool          // usePostgresIdentity — server-managed key generation
+	RefEntity     string        // @Ref target entity ("" = not a ref)
+	Sequence      *SequenceDecl // @SequenceField binding (nil = none)
+	IanaOf        string        // @IanaOf partner datetime column ("" = none)
+	WriteOnce     bool          // @WriteOnce — insert-writable, never update-writable
+	WriteMode     string        // "once" | "only" ("" = none)
+	FieldSecured  bool          // @FieldSecured — FLE sensitive data
+	SecuredHot    bool          // @FieldSecured({hot:true}) — RAM query index
+	PersonalData  bool          // @FieldSecured({personal_data:true}) — erasure marker
 }
 
 // SequenceDecl is the @SequenceField binding declaration — allocation is
