@@ -55,11 +55,20 @@ echo "-- step 10/10 arch-lint — the ratified dependency graph + wire path neve
 # decimal arithmetic leaf — the ext-json value model the derivation machine emits). Every other
 # module in the graph is a violation, direct or transitive. `go list -m all`
 # includes the main module itself — the admitted graph is exactly three lines.
+#
+# GO-W08 extension (batch admission register, arch-polyglot-go-microservices.md §8.3 —
+# user-ratified): github.com/jackc/pgx/v5 v5.9.2 exact-pin for the live write/read shell,
+# WITH its module-graph closure. The closure carries runtime edges (pgpassfile/pgservicefile/
+# puddle/x-text/x-sync) and test-only edges the go module graph records but no build links
+# (testify/spew/difflib/objx/pretty/check/yaml/x-mod/x-tools) — gosec/govulncheck/
+# go-licenses re-verify the whole closure every chain run above, so the admission is the
+# names, never a blanket pass.
+ADMITTED_CLOSURE='^github.com/jackc/pgx/v5 |^github.com/jackc/pgpassfile |^github.com/jackc/pgservicefile |^github.com/jackc/puddle/v2 |^golang.org/x/text |^golang.org/x/sync |^golang.org/x/crypto |^github.com/stretchr/testify |^github.com/stretchr/objx |^github.com/davecgh/go-spew |^github.com/pmezard/go-difflib |^github.com/kr/pretty |^github.com/kr/text |^github.com/rogpeppe/go-internal |^gopkg.in/check.v1 |^gopkg.in/yaml.v3 |^golang.org/x/mod |^golang.org/x/tools '
 MODULES="$(go list -m all)"
-OFFENDERS="$(printf '%s\n' "$MODULES" | grep -v '^github.com/michaelsogos/primebrick-v3-dal-go/v3$' | grep -v '^github.com/michaelsogos/primebrick-v3-core-go/v3 ' | grep -v '^github.com/michaelsogos/primebrick-decimal-go/v3 ' || true)"
+OFFENDERS="$(printf '%s\n' "$MODULES" | grep -v '^github.com/michaelsogos/primebrick-v3-dal-go/v3$' | grep -v '^github.com/michaelsogos/primebrick-v3-core-go/v3 ' | grep -v '^github.com/michaelsogos/primebrick-decimal-go/v3 ' | grep -vE "$ADMITTED_CLOSURE" || true)"
 if [ -n "$OFFENDERS" ]; then
   echo "arch-lint RED: foreign modules in the dependency graph — core-go admits" >&2
-  echo "core-go + decimal-go alone (ratified graph D-GO2). Offenders:" >&2
+  echo "core-go + decimal-go + the ratified pgx closure (D-GO2 + GO-W08 admission). Offenders:" >&2
   echo "$OFFENDERS" >&2
   exit 1
 fi
